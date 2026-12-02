@@ -63,7 +63,7 @@ Le **Client Secret** est un mot de passe : ne le communiquez pas, ne l'envoyez p
 
 1. Cliquez sur **Actualiser** pour récupérer les dernières adhésions.
 2. Choisissez les adhérents à imprimer :
-   - un clic sur une carte la coche ou la décoche ;
+   - un clic sur une carte (en dehors de la photo) la coche ou la décoche ;
    - **Tout sélectionner** / **Tout désélectionner** ;
    - **Sélectionner les nouveaux** coche seulement ceux qui n'ont jamais été imprimés (pratique en cours d'année) ;
    - **Filtre** : tapez un nom pour retrouver quelqu'un ;
@@ -77,23 +77,30 @@ Le **Client Secret** est un mot de passe : ne le communiquez pas, ne l'envoyez p
 - Le bouton **Retirer** d'une carte la cache de l'outil (par exemple une personne qui ne souhaite pas y figurer). **Rien n'est supprimé chez HelloAsso.**
 - Pour la remettre : bouton **Retirés (n)**, puis **Remettre** à côté de son nom.
 
-### 4. Qui apparaît dans la liste ?
+### 4. Remplacer la photo d'un adhérent
+
+- Cliquez sur **la photo** d'une carte : elle s'agrandit. **Choisir une photo…** permet d'en prendre une dans les fichiers de l'appareil (sur Android : galerie ou appareil photo). Elle est réduite automatiquement.
+- La photo choisie **remplace celle de HelloAsso** à l'écran, à l'impression et dans le PDF. Elle est enregistrée **uniquement sur cet appareil** : rien n'est envoyé à HelloAsso.
+- **Revenir à la photo d'origine** annule le remplacement.
+- Cela marche aussi sur une carte avec **?** (adhérent sans photo).
+
+### 5. Qui apparaît dans la liste ?
 
 - Seulement les **adhésions** (pas les dons), payées, non annulées ni remboursées.
 - Seulement les montants payés listés dans **Réglages > Montants payés à retenir** (par défaut 100, 110, 160 et 170 €). Videz ce champ pour garder tous les montants.
 - Une personne qui a adhéré plusieurs fois n'apparaît qu'une fois, avec la fiche qui a une photo.
-- Une carte avec **?** à la place de la photo : l'adhérent n'a pas fourni de photo sur HelloAsso.
+- Une carte avec **?** à la place de la photo : l'adhérent n'a pas fourni de photo sur HelloAsso (vous pouvez en ajouter une, voir 4).
 
 Si la liste est vide, le message affiché indique les montants et formulaires trouvés : ajustez **Montants payés à retenir** en conséquence. Le bouton **Diagnostic** (dans Réglages) montre une adhésion brute telle que HelloAsso la renvoie, utile pour signaler un problème.
 
-### 5. Fermer l'outil
+### 6. Fermer l'outil
 
 - **Windows / Mac** : bouton **Quitter** en haut de la page. Sinon, l'outil s'arrête tout seul 30 minutes après la fermeture de l'onglet.
 - **Android** : quittez l'appli normalement.
 
 ### Où sont stockées les données ?
 
-Uniquement sur l'appareil, rien n'est envoyé ailleurs qu'à HelloAsso :
+Uniquement sur l'appareil (réglages, adhérents retirés, adhérents déjà imprimés, photos remplacées), rien n'est envoyé ailleurs qu'à HelloAsso :
 
 - Windows : `%APPDATA%\Trombinoscope-HelloAsso\`
 - Mac : `~/Library/Application Support/Trombinoscope-HelloAsso/`

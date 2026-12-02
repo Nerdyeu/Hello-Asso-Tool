@@ -32,6 +32,14 @@
   .card input[type=checkbox] { position:absolute; top:14px; left:14px; width:20px; height:20px; }
   .del { position:absolute; top:12px; right:12px; padding:2px 8px; font-size:.75rem; background:rgba(255,255,255,.9); color:var(--danger); border-color:var(--danger); }
   .photo { width:100%; aspect-ratio:3/4; object-fit:cover; border-radius:6px; background:var(--line); display:block; }
+  .grid .photo { cursor:zoom-in; }
+  .overlay { position:fixed; inset:0; background:rgba(0,0,0,.6); display:flex; align-items:center; justify-content:center; z-index:20; }
+  .overlay[hidden] { display:none; }
+  .modal { background:var(--card); color:var(--ink); border-radius:14px; padding:16px 20px; width:min(380px, 92vw); max-height:92vh; overflow:auto; display:flex; flex-direction:column; gap:10px; text-align:center; }
+  .modal h3 { margin:0; }
+  .modal img, .modal .photo { width:100%; max-height:55vh; aspect-ratio:auto; min-height:120px; object-fit:contain; background:var(--line); border-radius:8px; cursor:auto; }
+  .filebtn { display:block; padding:8px 14px; border-radius:8px; border:1px solid var(--accent); background:var(--accent); color:#fff; font-weight:600; cursor:pointer; }
+  #phErr { color:var(--danger); min-height:1em; font-size:.85rem; }
   .noimg { display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:2rem; }
   .nom { font-weight:700; margin-top:8px; }
   .date { color:var(--muted); font-size:.8rem; margin-top:2px; }
@@ -54,7 +62,7 @@
   @media print {
     @page { size: A4; margin: 8mm; }
     body { background:#fff; color:#000; }
-    header, #screen { display:none !important; }
+    header, #screen, .overlay { display:none !important; }
     #printArea { display:block; }
     main { padding:0; max-width:none; }
     .sheet { height:278mm; overflow:hidden; page-break-after:always; break-after:page; }
@@ -130,6 +138,19 @@
   <div id="printArea"></div>
 </main>
 
+<div id="photoModal" class="overlay" hidden>
+  <div class="modal">
+    <h3 id="phName"></h3>
+    <img id="phImg" alt="">
+    <div id="phNone" class="photo noimg" hidden>?</div>
+    <small id="phNote"></small>
+    <label class="filebtn">Choisir une photo…<input id="phFile" type="file" accept="image/*" hidden></label>
+    <button id="phReset">Revenir à la photo d'origine</button>
+    <div id="phErr"></div>
+    <button id="phClose">Fermer</button>
+  </div>
+</div>
+
 <script src="core.js"></script>
 <script src="mobile.js"></script>
 <script src="pdf.js"></script>
@@ -147,10 +168,16 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>'
 // adhérents pris en compte : non retirés, et du sexe choisi (le filtre s'applique aussi à la sélection et à l'impression)
 const visible = () => { const g = $('gender').value; return members.filter(m => !hidden[m.key] && (!g || m.gender === g)); };
 
+// photos choisies à la main (clé de l'adhérent -> image JPEG en data:) : elles remplacent celles de HelloAsso
+let customPhotos = {};
+const hasPhoto = m => !!(customPhotos[m.key] || m.photo);
+
 function cardHtml(m, { interactive }) {
-  const photo = m.photo ? (MOBILE ? `<img class="photo" data-photo="${esc(m.photo)}" src="${MOBILE.photoSrc(m.photo)}" alt="">`
-                                  : `<img class="photo" ${interactive ? 'loading="lazy"' : ''} src="/api/photo?u=${encodeURIComponent(m.photo)}" alt="">`)
-                        : `<div class="photo noimg">?</div>`;
+  const tip = interactive ? ' title="Cliquer pour agrandir ou changer la photo"' : '';
+  const photo = customPhotos[m.key] ? `<img class="photo" src="${customPhotos[m.key]}" alt=""${tip}>`
+              : m.photo ? (MOBILE ? `<img class="photo" data-photo="${esc(m.photo)}" src="${MOBILE.photoSrc(m.photo)}" alt=""${tip}>`
+                                  : `<img class="photo" ${interactive ? 'loading="lazy"' : ''} src="/api/photo?u=${encodeURIComponent(m.photo)}" alt=""${tip}>`)
+                        : `<div class="photo noimg"${interactive ? ' title="Cliquer pour ajouter une photo"' : ''}>?</div>`;
   return `<div class="card${interactive && selected.has(m.key) ? ' sel' : ''}" data-key="${esc(m.key)}">
     ${interactive ? `<input type="checkbox" ${selected.has(m.key) ? 'checked' : ''}><button class="del" title="Retirer du trombinoscope (pas de suppression chez HelloAsso)">Retirer</button>` : ''}
     ${photo}
@@ -208,12 +235,13 @@ async function load() {
     members = j.members;
     printed.clear(); (await (await api('/api/printed')).json()).forEach(k => printed.add(k));
     hidden = await (await api('/api/hidden')).json();
+    customPhotos = await (await api('/api/photos-custom')).json();
     // filtre Femmes/Hommes proposé seulement si le formulaire HelloAsso renseigne le sexe
     const all = members.filter(m => !hidden[m.key]);
     const nF = all.filter(m => m.gender === 'F').length, nH = all.filter(m => m.gender === 'H').length;
     $('genderBox').hidden = !(nF + nH);
     if (!(nF + nH)) $('gender').value = '';
-    const v = visible(), sans = all.filter(m => !m.photo).length;
+    const v = visible(), sans = all.filter(m => !hasPhoto(m)).length;
     let t = `${all.length} adhérent(s)` + (sans ? ` — ${sans} sans photo` : '');
     if (nF + nH) t += ` — ${nF} femme(s), ${nH} homme(s)` + (all.length - nF - nH ? `, ${all.length - nF - nH} non renseigné(s)` : '');
     if (!all.length) {
@@ -236,6 +264,7 @@ async function load() {
 $('grid').addEventListener('click', async e => {
   const c = e.target.closest('.card'); if (!c) return;
   const key = c.dataset.key;
+  if (e.target.closest('.photo')) { openPhoto(key); return; }   // clic sur la photo : agrandir / changer
   if (e.target.closest('.del')) {
     const m = members.find(x => x.key === key);
     if (!confirm(`Retirer ${m.firstName} ${m.lastName} du trombinoscope ?\n\n(Ne supprime rien chez HelloAsso. Vous pourrez le remettre via « Retirés ».)`)) return;
@@ -244,6 +273,70 @@ $('grid').addEventListener('click', async e => {
   }
   selected.has(key) ? selected.delete(key) : selected.add(key); render();
 });
+// ----- changer la photo d'un adhérent (enregistrée uniquement sur cet appareil, rien n'est envoyé à HelloAsso) -----
+let photoKey = null;
+// image affichée dans la fenêtre : la photo choisie, sinon celle de HelloAsso (en Android, la carte l'a déjà chargée)
+function currentPhotoSrc(m) {
+  if (customPhotos[m.key]) return customPhotos[m.key];
+  if (!m.photo) return '';
+  if (!MOBILE) return `/api/photo?u=${encodeURIComponent(m.photo)}`;
+  const shown = document.querySelector(`.card[data-key="${CSS.escape(m.key)}"] img.photo`);
+  return shown && shown.src.startsWith('data:image/') && shown.naturalWidth > 1 ? shown.src : '';
+}
+function openPhoto(key) {
+  const m = members.find(x => x.key === key); if (!m) return;
+  photoKey = key;
+  const src = currentPhotoSrc(m);
+  $('phName').textContent = `${m.firstName} ${m.lastName.toUpperCase()}`;
+  $('phImg').hidden = !src;
+  if (src) $('phImg').src = src; else $('phImg').removeAttribute('src');
+  $('phNone').hidden = !!src;
+  $('phNote').textContent = customPhotos[key] ? 'Photo choisie manuellement (remplace celle de HelloAsso).'
+    : m.photo ? 'Photo envoyée via HelloAsso.' : 'Aucune photo pour cet adhérent.';
+  $('phReset').hidden = !customPhotos[key];
+  $('phErr').textContent = '';
+  $('photoModal').hidden = false;
+}
+const closePhoto = () => { $('photoModal').hidden = true; photoKey = null; };
+
+// réduit l'image choisie (côté max 600 px) et la convertit en JPEG : léger à stocker, et toujours au format attendu
+async function toJpegDataUrl(file) {
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, 600 / Math.max(bmp.width, bmp.height));
+  const cv = document.createElement('canvas');
+  cv.width = Math.max(1, Math.round(bmp.width * k)); cv.height = Math.max(1, Math.round(bmp.height * k));
+  const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.drawImage(bmp, 0, 0, cv.width, cv.height);
+  return cv.toDataURL('image/jpeg', 0.85);
+}
+async function saveCustomPhoto(key, data) {   // data = null : revenir à la photo d'origine
+  const r = await api('/api/photos-custom', { method: 'POST', body: JSON.stringify({ key, data }) });
+  const j = await r.json(); if (!r.ok) throw new Error(j.error);
+  customPhotos = j;
+  // met à jour « N sans photo » dans le message du haut
+  const sans = members.filter(m => !hidden[m.key] && !hasPhoto(m)).length;
+  if ($('msg').className !== 'err') {
+    $('msg').textContent = $('msg').textContent.replace(/ — \d+ sans photo/, '').replace(/^(\d+ adhérent\(s\))/, `$1${sans ? ` — ${sans} sans photo` : ''}`);
+  }
+}
+$('phFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f || !photoKey) return;
+  const key = photoKey;
+  try {
+    $('phErr').textContent = 'Enregistrement…';
+    await saveCustomPhoto(key, await toJpegDataUrl(f));
+    render(); openPhoto(key);
+  } catch (err) { $('phErr').textContent = /decode|source image|InvalidState/i.test(err.message || '') ? "Ce fichier n'est pas une image lisible." : (err.message || String(err)); }
+});
+$('phReset').onclick = async () => {
+  if (!photoKey) return; const key = photoKey;
+  try { await saveCustomPhoto(key, null); render(); openPhoto(key); }
+  catch (err) { $('phErr').textContent = err.message || String(err); }
+};
+$('phClose').onclick = closePhoto;
+$('photoModal').addEventListener('click', e => { if (e.target === $('photoModal')) closePhoto(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('photoModal').hidden) closePhoto(); });
+
 $('hiddenList').addEventListener('click', async e => {
   const k = e.target.dataset.restore; if (!k) return;
   hidden = await (await api('/api/hidden', { method: 'POST', body: JSON.stringify({ remove: [k] }) })).json();
@@ -281,9 +374,11 @@ $('btnPdf').onclick = async () => {
   const b = $('btnPdf'), title = $('title').value.trim() || 'Trombinoscope';
   pdfBusy = true; b.disabled = true;
   try {
-    const bytes = await TrombiPdf.exportPdf(list, {
+    // pdf.js ne charge que les adhérents qui ont une photo : une photo choisie à la main compte aussi
+    const bytes = await TrombiPdf.exportPdf(list.map(m => customPhotos[m.key] ? { ...m, photo: m.photo || 'perso' } : m), {
       title, showDate: $('showDate').checked, fmtDate,
       loadImage: async m => {
+        if (customPhotos[m.key]) return loadImg(customPhotos[m.key]);
         if (!MOBILE) return loadImg(`/api/photo?u=${encodeURIComponent(m.photo)}`);
         const d = await MOBILE.photo(m.photo);
         return d ? loadImg(d) : null;

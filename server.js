@@ -62,14 +62,14 @@ function send(res, code, body, type = 'application/json; charset=utf-8', extra =
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 }
 const MAX_BODY = 1024 * 1024;  // 1 Mo : largement assez pour les réglages et les listes
-const readBody = req => new Promise((resolve, reject) => {
+const readBody = (req, max = MAX_BODY) => new Promise((resolve, reject) => {
   let b = '';
-  req.on('data', c => { b += c; if (b.length > MAX_BODY) { reject(new Error('Requête trop volumineuse')); req.destroy(); } });
+  req.on('data', c => { b += c; if (b.length > max) { reject(new Error('Requête trop volumineuse')); req.destroy(); } });
   req.on('end', () => resolve(b));
   req.on('error', reject);
 });
-async function readJson(req) {
-  const b = await readBody(req);
+async function readJson(req, max) {
+  const b = await readBody(req, max);
   try { return JSON.parse(b); } catch { throw new Error('Requête invalide'); }
 }
 
@@ -170,6 +170,22 @@ const server = http.createServer(async (req, res) => {
         writePrivate(f, JSON.stringify(h));
       }
       return send(res, 200, h);
+    }
+    if (url.pathname === '/api/photos-custom') {  // photos choisies à la main (remplacent celles de HelloAsso ; locales uniquement)
+      const f = path.join(DATA_DIR, 'photos-custom.json');
+      let p = {};
+      try { p = JSON.parse(fs.readFileSync(f, 'utf8')); } catch {}
+      if (req.method === 'POST') {
+        const { key, data } = await readJson(req, core.MAX_CUSTOM_PHOTO + 4096);
+        if (!isStr(key)) throw new Error('Requête invalide');
+        if (data === null) delete p[key];
+        else if (core.validCustomPhoto(data)) {
+          if (!(key in p) && Object.keys(p).length >= 300) throw new Error('Trop de photos personnalisées');
+          p[key] = data;
+        } else throw new Error('Image refusée : JPEG attendu (converti par la page), 2 Mo maximum');
+        writePrivate(f, JSON.stringify(p));
+      }
+      return send(res, 200, p);
     }
     if (url.pathname === '/api/quit' && req.method === 'POST') {  // bouton Quitter, ou nouveau lancement qui remplace l'ancien
       send(res, 200, { ok: true });

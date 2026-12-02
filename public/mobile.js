@@ -128,6 +128,19 @@
           }
           return ok(h);
         }
+        case '/api/photos-custom': {   // photos choisies à la main, gardées dans la mémoire privée de l'appli
+          const p = store.get('photos', {});
+          if (method === 'POST') {
+            const { key, data } = parse(opts.body) || {};
+            if (!core.isStr(key)) throw new Error('Requête invalide');
+            if (data === null) delete p[key];
+            else if (core.validCustomPhoto(data)) p[key] = data;
+            else throw new Error('Image refusée : JPEG attendu, 2 Mo maximum');
+            try { store.set('photos', p); }
+            catch { throw new Error("Espace de stockage de l'appli plein : retirez quelques photos personnalisées."); }
+          }
+          return ok(p);
+        }
         case '/api/printed': {
           const list = store.get('printed', []);
           if (method === 'POST') {

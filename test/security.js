@@ -117,6 +117,24 @@ const raw = (p, host) => new Promise(r => http.get({ host: '127.0.0.1', port: 37
     check('sexe : conservé lors de la fusion des doublons', bm.members.length === 1 && bm.members[0].gender === 'F' && !!bm.members[0].photo);
     const leaked = seenAuth.filter(([u, a]) => a && ['/photo.png', '/octet.jpg'].includes(u));
     check('photos publiques : téléchargées sans jeton', leaked.length === 0, JSON.stringify(leaked));
+    // photos choisies à la main : JPEG en data: uniquement, jamais de HTML/SVG/PNG déguisé, et seulement depuis la page
+    const GOOD = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==';
+    const setPhoto = (key, data, h = H) => get('/api/photos-custom', h, 'POST', JSON.stringify({ key, data }));
+    check('photo perso : refusée sans l\'en-tête X-Trombi', (await setPhoto('ana|test', GOOD, {})).status === 403);
+    check('photo perso : lecture refusée sans l\'en-tête', (await get('/api/photos-custom', {})).status === 403);
+    check('photo perso : refusée depuis un autre site', (await setPhoto('ana|test', GOOD, { ...H, Origin: 'https://evil.example' })).status === 403);
+    check('photo perso : JPEG accepté', (await setPhoto('ana|test', GOOD)).status === 200);
+    check('photo perso : relue à l\'identique', (await (await get('/api/photos-custom')).json())['ana|test'] === GOOD);
+    check('photo perso : fichier privé du dossier de données', fs.existsSync(path.join(dir, 'photos-custom.json')));
+    for (const [nom, bad] of [['SVG', 'data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+'], ['HTML', 'data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg=='],
+      ['PNG', 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=='], ['JPEG sans signature', 'data:image/jpeg;base64,AAAAAAAAAAAA'],
+      ['guillemet (injection)', 'data:image/jpeg;base64,/9j/4AAQ"onerror="alert(1)'], ['adresse web', 'https://evil.example/x.jpg']]) {
+      check(`photo perso : ${nom} refusé`, (await setPhoto('mal|ware', bad)).status === 500 && !('mal|ware' in (await (await get('/api/photos-custom')).json())));
+    }
+    check('photo perso : trop lourde refusée', (await setPhoto('gros|gros', 'data:image/jpeg;base64,/9j/' + 'A'.repeat(2.2 * 1024 * 1024)).catch(() => ({ status: 500 }))).status === 500);
+    check('photo perso : clé invalide refusée', (await setPhoto({ a: 1 }, GOOD)).status === 500);
+    check('photo perso : retour à la photo d\'origine', (await setPhoto('ana|test', null)).status === 200 && !('ana|test' in (await (await get('/api/photos-custom')).json())));
+    check('photo perso : validation partagée', core.validCustomPhoto(GOOD) && !core.validCustomPhoto('data:image/png;base64,/9j/AAAA') && !core.validCustomPhoto(null) && !core.validCustomPhoto(42));
     check('/api/quit en POST : ferme l\'appli', (await get('/api/quit', H, 'POST')).status === 200);
   } finally {
     setTimeout(() => { child.kill(); mock.close(); other.close(); console.log(results.join('\n')); process.exit(results.some(l => l.startsWith('ÉCHEC')) ? 1 : 0); }, 500);

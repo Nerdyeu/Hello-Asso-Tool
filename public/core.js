@@ -86,6 +86,10 @@
     return !/^(<|\{|\[|%pdf)/.test(start);
   }
   const MAX_PHOTO = 15 * 1024 * 1024;
+  // Photo choisie à la main : toujours un JPEG (converti et réduit par la page) sous forme data:, de taille raisonnable.
+  // Stockée telle quelle sur l'appareil et réaffichée dans une balise <img> : on n'accepte rien d'autre que ce format.
+  const MAX_CUSTOM_PHOTO = 2 * 1024 * 1024;   // en caractères (≈ 1,5 Mo d'image)
+  const validCustomPhoto = d => typeof d === 'string' && d.length <= MAX_CUSTOM_PHOTO && /^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(d);
 
   // ---------- Lecture des adhésions ----------
   const looksLikeUrl = v => typeof v === 'string' && /^https?:\/\//i.test(v.trim());
@@ -243,5 +247,5 @@
     };
   }
 
-  return { DEFAULT_API, DEFAULT_CONFIG, SECRET_MASK, isStr, mergeConfig, publicConfig, photoUrl, imageType, photoType, tokenAllowed, MAX_PHOTO, findPhoto, findGender, genderOf, buildMembers, createClient };
+  return { DEFAULT_API, DEFAULT_CONFIG, SECRET_MASK, isStr, mergeConfig, publicConfig, photoUrl, imageType, photoType, tokenAllowed, MAX_PHOTO, MAX_CUSTOM_PHOTO, validCustomPhoto, findPhoto, findGender, genderOf, buildMembers, createClient };
 });
