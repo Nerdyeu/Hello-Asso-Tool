@@ -16,8 +16,14 @@ const mock = http.createServer((req, res) => {
   if (req.url === '/oauth2/token') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ access_token: 'SECRET-TOKEN', expires_in: 1800 })); }
   if (req.url.startsWith('/v5/organizations/asso/items')) {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ data: [{ id: 1, type: 'Membership', amount: 10000, state: 'Processed', user: { firstName: 'Ana', lastName: 'Test' }, order: { date: '2026-01-01' },
-      customFields: [{ name: 'Photo', type: 'File', answer: `http://127.0.0.1:${MOCK}/photo.png` }] }], pagination: {} }));
+    const m = (id, first, last, payerEmail, fields = []) => ({ id, type: 'Membership', amount: 10000, state: 'Processed', user: { firstName: first, lastName: last },
+      payer: payerEmail ? { firstName: first, lastName: last, email: payerEmail } : undefined, order: { date: '2026-01-01' }, customFields: fields });
+    return res.end(JSON.stringify({ data: [
+      m(1, 'Ana', 'Test', 'ana@example.fr', [{ name: 'Photo', type: 'File', answer: `http://127.0.0.1:${MOCK}/photo.png` }]),   // a une photo
+      m(2, 'Bea', 'Sansphoto', 'bea@example.fr'),                                // sans photo, avec adresse
+      m(3, 'Carl', 'Sansadresse'),                                               // sans photo, sans adresse
+      m(4, 'Eve', 'Mal\r\nBcc: victime@evil.example', 'eve@example.fr'),         // nom piégé (tentative d'injection d'en-tête)
+    ], pagination: {} }));
   }
   if (req.url === '/photo.png') { res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(PNG); }
   if (req.url === '/private.png') {   // photo protégée : exige le jeton
@@ -38,6 +44,28 @@ const mock = http.createServer((req, res) => {
   res.writeHead(404); res.end();
 });
 
+// faux serveur de mail : garde chaque message reçu (expéditeur, destinataires, contenu)
+const SMTP = 4850, smtpMsgs = [];
+const smtpSrv = require('net').createServer(sock => {
+  let buf = '', inData = false, cur = { rcpt: [], data: '' };
+  sock.write('220 fake ESMTP\r\n');
+  sock.on('error', () => {});
+  sock.on('data', c => {
+    buf += c; let i;
+    while ((i = buf.indexOf('\r\n')) >= 0) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 2);
+      if (inData) { if (line === '.') { inData = false; smtpMsgs.push(cur); cur = { rcpt: [], data: '' }; sock.write('250 OK\r\n'); } else cur.data += line + '\n'; continue; }
+      const u = line.toUpperCase();
+      if (u.startsWith('EHLO')) sock.write('250-fake\r\n250 8BITMIME\r\n');
+      else if (u.startsWith('MAIL FROM')) { cur.from = line; sock.write('250 OK\r\n'); }
+      else if (u.startsWith('RCPT TO')) { cur.rcpt.push(line); sock.write('250 OK\r\n'); }
+      else if (u === 'DATA') { inData = true; sock.write('354 go\r\n'); }
+      else if (u === 'QUIT') { sock.write('221 bye\r\n'); sock.end(); }
+      else sock.write('250 OK\r\n');
+    }
+  });
+});
+
 const results = [];
 const check = (name, ok, info = '') => results.push(`${ok ? 'OK  ' : 'ÉCHEC'} ${name}${info ? ' — ' + info : ''}`);
 const H = { 'X-Trombi': '1' };
@@ -48,15 +76,16 @@ const raw = (p, host) => new Promise(r => http.get({ host: '127.0.0.1', port: 37
 (async () => {
   await new Promise(r => mock.listen(MOCK, '127.0.0.1', r));
   await new Promise(r => other.listen(OTHER, '127.0.0.1', r));
+  await new Promise(r => smtpSrv.listen(SMTP, '127.0.0.1', r));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trombi-'));
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ clientId: 'id', clientSecret: 'sec', organizationSlug: 'asso' }));
   const child = spawn(process.execPath, ['-e', `require('child_process').exec=()=>{}; require(${JSON.stringify(serverJs)})`],
-    { env: { ...process.env, TROMBI_DATA_DIR: dir, HELLOASSO_API: `http://127.0.0.1:${MOCK}` }, stdio: 'inherit' });
+    { env: { ...process.env, TROMBI_DATA_DIR: dir, HELLOASSO_API: `http://127.0.0.1:${MOCK}`, TROMBI_SMTP_INSECURE: '1', TROMBI_MAIL_DELAY_MS: '0' }, stdio: 'inherit' });
   await new Promise(r => setTimeout(r, 1500));
   try {
     let r = await get('/api/members');
     const j = await r.json();
-    check('page légitime : liste des adhérents', r.status === 200 && j.members.length === 1, `${r.status}`);
+    check('page légitime : liste des adhérents', r.status === 200 && j.members.length === 4, `${r.status}`);
     check('sans en-tête X-Trombi : refusé', (await get('/api/members', {})).status === 403);
     check('Origin d\'un autre site : refusé', (await get('/api/members', { ...H, Origin: 'https://evil.example' })).status === 403);
     check('Sec-Fetch-Site cross-site : refusé', (await get('/api/photo?u=x', { 'Sec-Fetch-Site': 'cross-site' })).status === 403);
@@ -158,8 +187,52 @@ const raw = (p, host) => new Promise(r => http.get({ host: '127.0.0.1', port: 37
     check('mail : message modifiable dans les réglages', (await (await get('/api/config')).json()).mailSubject.length > 0
       && (await get('/api/config', H, 'POST', JSON.stringify({ mailSubject: 'Sujet X', mailBody: 'Corps {prenom}', organizationSlug: 'asso' }))).status === 200
       && (await (await get('/api/config')).json()).mailBody === 'Corps {prenom}');
+    // ----- demande de photo par mail, envoyée par l'outil -----
+    const post = (p, obj, h = H) => get(p, h, 'POST', JSON.stringify(obj));
+    const sendKeys = keys => post('/api/photo-requests/send', { keys });
+    check('envoi : routes refusées sans l\'en-tête X-Trombi', (await get('/api/photo-requests', {})).status === 403
+      && (await get('/api/photo-requests/send', {}, 'POST', '{"keys":["x"]}')).status === 403 && (await get('/api/smtp', {})).status === 403 && (await get('/api/smtp/test', {}, 'POST')).status === 403);
+    let pr = await (await get('/api/photo-requests')).json();
+    check('envoi : boîte non configurée signalée', pr.configured === false);
+    check('envoi : liste = sans photo + avec adresse (Bea et Eve), Carl écarté faute d\'adresse', pr.candidates.map(c => c.email).sort().join() === 'bea@example.fr,eve@example.fr' && pr.skipped.sansAdresse === 1, JSON.stringify(pr.skipped));
+    check('envoi : impossible sans boîte configurée', (await sendKeys([pr.candidates[0].key])).status === 500 && smtpMsgs.length === 0);
+    for (const [nom, bad] of [['serveur piégé', { host: 'a.fr;rm -rf' }], ['port hors limites', { port: 99999 }], ['sécurité inconnue', { security: 'none' }], ['expéditeur piégé', { from: 'a@b.fr,c@d.fr' }]]) {
+      check(`envoi : réglage refusé (${nom})`, (await post('/api/smtp', bad)).status === 500);
+    }
+    await post('/api/smtp', { host: '127.0.0.1', port: SMTP, security: 'starttls', user: 'ident', pass: 'MOT-DE-PASSE-SECRET', from: 'asso@example.fr' });
+    const smtpView = await (await get('/api/smtp')).json();
+    check('envoi : mot de passe jamais renvoyé à la page', smtpView.pass === '********' && !JSON.stringify(smtpView).includes('MOT-DE-PASSE-SECRET'));
+    await post('/api/smtp', { pass: '********', user: '' });   // sans identifiant : le faux serveur n'authentifie pas ; le mot de passe masqué est conservé
+    check('envoi : mot de passe masqué conservé à l\'enregistrement', JSON.parse(fs.readFileSync(path.join(dir, 'smtp.json'), 'utf8')).pass === 'MOT-DE-PASSE-SECRET');
+    pr = await (await get('/api/photo-requests')).json();
+    check('envoi : boîte configurée', pr.configured === true && pr.from === 'asso@example.fr');
+    const bea = pr.candidates.find(c => c.email === 'bea@example.fr'), eve = pr.candidates.find(c => c.email === 'eve@example.fr');
+    r = await (await sendKeys(['ana|test', 'inconnu|inconnu'])).json();
+    check('envoi : adhérent hors liste confirmée refusé (a une photo / inconnu)', r.sent.length === 0 && r.failed.length === 2 && smtpMsgs.length === 0);
+    check('envoi : plus de 20 adhérents par lot refusé', (await sendKeys(Array.from({ length: 21 }, (_, i) => 'k' + i))).status === 500);
+    r = await (await sendKeys([bea.key, eve.key])).json();
+    check('envoi : 2 demandes envoyées', r.sent.length === 2 && r.failed.length === 0 && smtpMsgs.length === 2, JSON.stringify(r));
+    const toBea = smtpMsgs.find(x => x.rcpt.some(l => l.includes('bea@example.fr'))), toEve = smtpMsgs.find(x => x.rcpt.some(l => l.includes('eve@example.fr')));
+    check('envoi : message adressé à la bonne personne, de la bonne expéditrice', !!toBea && toBea.rcpt.length === 1 && /asso@example\.fr/.test(toBea.from) && /Subject: Sujet X/.test(toBea.data) && /\n\nCorps Bea\n/.test(toBea.data));   // objet et texte des réglages, {prenom} remplacé
+    check('envoi : injection d\'en-tête par le nom impossible (aucun autre destinataire, pas de Bcc)', !!toEve && toEve.rcpt.length === 1
+      && !smtpMsgs.some(x => x.rcpt.some(l => /evil|victime/i.test(l))) && !/^bcc:/im.test(toEve.data.split(/\n\n/)[0]), JSON.stringify(toEve && toEve.rcpt));
+    r = await (await sendKeys([bea.key])).json();
+    check('envoi : jamais deux fois la même personne', r.sent.length === 0 && r.failed.length === 1 && smtpMsgs.length === 2);
+    check('envoi : mémoire des demandes enregistrée', Object.keys(await (await get('/api/asked')).json()).length === 2 && fs.existsSync(path.join(dir, 'asked.json')));
+    pr = await (await get('/api/photo-requests')).json();
+    check('envoi : plus personne à solliciter ensuite', pr.candidates.length === 0 && pr.skipped.dejaDemande === 2);
+    r = await post('/api/smtp/test', {});
+    check('envoi : mail de test reçu par l\'expéditrice', r.status === 200 && smtpMsgs.length === 3 && smtpMsgs[2].rcpt.some(l => l.includes('asso@example.fr')));
+    await post('/api/smtp', { port: 1 });   // port fermé
+    r = await post('/api/smtp/test', {});
+    check('envoi : serveur injoignable : message clair', r.status === 502 && /Connexion impossible/.test((await r.json()).error));
+    await post('/api/smtp', { port: SMTP });
+    const cp = core.photoRequestCandidates([
+      { key: 'a', email: 'a@b.fr' }, { key: 'b', email: 'b@b.fr', photo: 'https://x' }, { key: 'c', email: 'c@b.fr' }, { key: 'd', email: 'pas une adresse' }, { key: 'e', email: 'e@b.fr' }, { key: 'f', email: 'f@b.fr' }],
+      { custom: { c: 'data:...' }, hidden: { e: { } }, asked: { f: { at: 'x' } } });
+    check('envoi : sélection (photo, photo perso, retiré, déjà demandé, adresse invalide exclus)', cp.candidates.map(c => c.key).join() === 'a' && cp.skipped.sansAdresse === 1 && cp.skipped.dejaDemande === 1, JSON.stringify(cp));
     check('/api/quit en POST : ferme l\'appli', (await get('/api/quit', H, 'POST')).status === 200);
   } finally {
-    setTimeout(() => { child.kill(); mock.close(); other.close(); console.log(results.join('\n')); process.exit(results.some(l => l.startsWith('ÉCHEC')) ? 1 : 0); }, 500);
+    setTimeout(() => { child.kill(); mock.close(); other.close(); smtpSrv.close(); console.log(results.join('\n')); process.exit(results.some(l => l.startsWith('ÉCHEC')) ? 1 : 0); }, 500);
   }
 })();

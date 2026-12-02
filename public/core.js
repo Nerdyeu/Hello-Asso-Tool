@@ -148,12 +148,25 @@
     }
     return { email: '', other: false };
   }
+  // remplace {prenom} et {nom} par ceux de l'adhérent
+  const fillMail = (member, s) => String(s || '').replace(/\{pr[eé]nom\}/gi, () => member.firstName || '').replace(/\{nom\}/gi, () => member.lastName || '');
   // lien mailto: avec le message prêt à envoyer ; null si l'adresse n'est pas valide
   function mailtoUrl(member, subject, body) {
     if (!member || !validEmail(member.email)) return null;
-    const fill = s => String(s || '').replace(/\{pr[eé]nom\}/gi, member.firstName || '').replace(/\{nom\}/gi, member.lastName || '');
-    const enc = s => encodeURIComponent(fill(s).replace(/\r?\n/g, '\r\n'));
+    const enc = s => encodeURIComponent(fillMail(member, s).replace(/\r?\n/g, '\r\n'));
     return `mailto:${member.email}?subject=${enc(subject)}&body=${enc(body)}`;
+  }
+  // Qui recevra la demande de photo : sans aucune photo (ni HelloAsso, ni choisie à la main), non retiré du trombinoscope,
+  // avec une adresse valide, et jamais déjà sollicité. Le décompte des écartés sert à expliquer la liste.
+  function photoRequestCandidates(members, { custom = {}, hidden = {}, asked = {} } = {}) {
+    const candidates = [], skipped = { sansAdresse: 0, dejaDemande: 0 };
+    for (const m of members || []) {
+      if (hidden[m.key] || m.photo || custom[m.key]) continue;
+      if (asked[m.key]) { skipped.dejaDemande++; continue; }
+      if (!validEmail(m.email)) { skipped.sansAdresse++; continue; }
+      candidates.push({ key: m.key, firstName: m.firstName, lastName: m.lastName, email: m.email, emailOther: !!m.emailOther });
+    }
+    return { candidates, skipped };
   }
 
   // minuscules, sans accents, tirets/espaces normalisés : sert à repérer les doublons de noms
@@ -284,5 +297,5 @@
     };
   }
 
-  return { DEFAULT_API, DEFAULT_CONFIG, SECRET_MASK, isStr, mergeConfig, publicConfig, photoUrl, imageType, photoType, tokenAllowed, MAX_PHOTO, MAX_CUSTOM_PHOTO, validCustomPhoto, validEmail, findEmail, mailtoUrl, findPhoto, findGender, genderOf, buildMembers, createClient };
+  return { DEFAULT_API, DEFAULT_CONFIG, SECRET_MASK, isStr, mergeConfig, publicConfig, photoUrl, imageType, photoType, tokenAllowed, MAX_PHOTO, MAX_CUSTOM_PHOTO, validCustomPhoto, validEmail, findEmail, fillMail, mailtoUrl, photoRequestCandidates, findPhoto, findGender, genderOf, buildMembers, createClient };
 });

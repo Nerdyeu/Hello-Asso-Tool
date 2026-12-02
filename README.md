@@ -86,7 +86,22 @@ Le **Client Secret** est un mot de passe : ne le communiquez pas, ne l'envoyez p
 - **✉ Demander une nouvelle photo par mail** : ouvre votre messagerie (Outlook, Mail, Gmail…) avec un message déjà rédigé, adressé à l'adhérent. Vous relisez, puis vous envoyez vous-même : l'outil n'envoie jamais rien tout seul. L'adresse vient de HelloAsso (réponse « mail » du formulaire, sinon adresse de la personne qui a payé ; si ce n'est pas l'adhérent lui-même, par exemple un parent, l'outil le signale). Le bouton est grisé quand HelloAsso ne donne aucune adresse.
 - Le texte du mail se modifie dans **Réglages > Mail « demander une photo »** (`{prenom}` et `{nom}` sont remplacés).
 
-### 5. Qui apparaît dans la liste ?
+### 5. Demander leur photo à tous ceux qui n'en ont pas (ordinateur)
+
+Au lieu d'écrire à chacun, l'outil peut envoyer lui-même la demande de photo, **après votre confirmation** :
+
+1. **Une seule fois**, dans **Réglages > Envoi des mails**, indiquez la boîte mail qui enverra les demandes : serveur d'envoi (SMTP), port, sécurité, identifiant et mot de passe. Cliquez sur **Tester l'envoi** : vous recevez un mail de test.
+   - Exemples (à vérifier chez votre fournisseur) : Gmail `smtp.gmail.com`, port 587, STARTTLS ; OVH `ssl0.ovh.net`, port 465, SSL/TLS ; Orange `smtp.orange.fr`, port 465, SSL/TLS.
+   - Gmail et Outlook exigent un **mot de passe d'application** (à créer dans les paramètres de sécurité du compte), pas votre mot de passe habituel.
+2. Cliquez sur **✉ Demander les photos manquantes (n)**. La liste s'affiche : adhérents **sans photo**, **avec adresse mail**, **jamais sollicités**. Décochez ceux que vous ne voulez pas solliciter, et ouvrez « Voir le message » pour le relire.
+3. Cliquez sur **Envoyer à n personnes**, puis confirmez. Les mails partent un par un.
+
+- **Jamais deux fois la même personne** : l'outil retient à qui il a écrit (un adhérent déjà sollicité n'est plus proposé, et sa fiche l'indique). Pour insister auprès de quelqu'un, utilisez le bouton **✉ Demander une nouvelle photo par mail** de sa fenêtre photo.
+- Les adresses viennent uniquement de HelloAsso. Le texte du mail se règle dans **Réglages > Mail « demander une photo »**.
+- Non disponible sur Android (le bouton y est absent) : utilisez le bouton de la fenêtre photo.
+- Respectez le cadre légal (RGPD) : cette demande doit rester en lien avec l'adhésion ; l'outil n'envoie jamais de relance automatique.
+
+### 6. Qui apparaît dans la liste ?
 
 - Seulement les **adhésions** (pas les dons), payées, non annulées ni remboursées.
 - Seulement les montants payés listés dans **Réglages > Montants payés à retenir** (par défaut 100, 110, 160 et 170 €). Videz ce champ pour garder tous les montants.
@@ -95,14 +110,14 @@ Le **Client Secret** est un mot de passe : ne le communiquez pas, ne l'envoyez p
 
 Si la liste est vide, le message affiché indique les montants et formulaires trouvés : ajustez **Montants payés à retenir** en conséquence. Le bouton **Diagnostic** (dans Réglages) montre une adhésion brute telle que HelloAsso la renvoie, utile pour signaler un problème.
 
-### 6. Fermer l'outil
+### 7. Fermer l'outil
 
 - **Windows / Mac** : bouton **Quitter** en haut de la page. Sinon, l'outil s'arrête tout seul 30 minutes après la fermeture de l'onglet.
 - **Android** : quittez l'appli normalement.
 
 ### Où sont stockées les données ?
 
-Uniquement sur l'appareil (réglages, adhérents retirés, adhérents déjà imprimés, photos remplacées), rien n'est envoyé ailleurs qu'à HelloAsso :
+Uniquement sur l'appareil (réglages, mot de passe de la boîte d'envoi, adhérents retirés, déjà imprimés, déjà sollicités, photos remplacées), rien n'est envoyé ailleurs qu'à HelloAsso :
 
 - Windows : `%APPDATA%\Trombinoscope-HelloAsso\`
 - Mac : `~/Library/Application Support/Trombinoscope-HelloAsso/`

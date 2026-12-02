@@ -51,7 +51,14 @@
   .panel textarea { width:100%; font:inherit; padding:8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--ink); resize:vertical; }
   .panel input { width:100%; font:inherit; padding:8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--ink); }
   .panel .row { display:flex; gap:8px; justify-content:flex-end; margin-top:16px; flex-wrap:wrap; }
-  #hiddenPanel { max-width:none; }
+  #hiddenPanel, #askPanel { max-width:none; }
+  #askList { list-style:none; padding:0; margin:8px 0; max-height:40vh; overflow:auto; }
+  #askList li { display:flex; gap:10px; align-items:center; padding:6px 0; border-bottom:1px solid var(--line); }
+  #askList input { width:auto; }
+  #askList .em { color:var(--muted); font-size:.85rem; margin-left:auto; text-align:right; }
+  #askBody { white-space:pre-wrap; background:var(--bg); padding:10px; border-radius:6px; font:inherit; font-size:.9rem; }
+  #askStatus { margin-top:8px; font-size:.9rem; } #askStatus.err { color:var(--danger); } #askStatus.ok { color:#16a34a; }
+  .panel select { width:100%; font:inherit; padding:8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--ink); }
   #hiddenPanel li { display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid var(--line); }
   #hiddenPanel ul { list-style:none; padding:0; margin:8px 0; }
   #status { margin-top:10px; font-size:.9rem; } #status.err { color:var(--danger); } #status.ok { color:#16a34a; }
@@ -104,6 +111,18 @@
       <label>Nom du champ photo <small>(optionnel, détection auto sinon)</small></label><input id="cPhoto">
       <label>Nom du champ sexe / civilité <small>(optionnel, détection auto sinon : question « Sexe », « Genre » ou « Civilité » du formulaire)</small></label><input id="cGender">
       <label>Adhésions depuis le <small>(optionnel)</small></label><input id="cSince" type="date">
+      <div id="smtpBox">
+        <h4 style="margin:18px 0 0">Envoi des mails (demande de photo)</h4>
+        <small>La boîte mail qui enverra les demandes. Le mot de passe est gardé sur cet ordinateur uniquement.</small>
+        <label>Serveur d'envoi (SMTP) <small>(ex : smtp.office365.com, ssl0.ovh.net, smtp.orange.fr)</small></label><input id="cSmtpHost" autocomplete="off">
+        <label>Port <small>(587 en général, 465 pour SSL/TLS)</small></label><input id="cSmtpPort" inputmode="numeric" autocomplete="off">
+        <label>Sécurité</label>
+        <select id="cSmtpSecurity"><option value="starttls">STARTTLS (port 587, le plus courant)</option><option value="ssl">SSL/TLS (port 465)</option></select>
+        <label>Identifiant <small>(souvent l'adresse mail complète)</small></label><input id="cSmtpUser" autocomplete="off">
+        <label>Mot de passe <small>(Gmail et Outlook demandent un « mot de passe d'application »)</small></label><input id="cSmtpPass" type="password" autocomplete="off">
+        <label>Adresse d'expédition <small>(vide = l'identifiant)</small></label><input id="cSmtpFrom" autocomplete="off">
+        <div class="row"><button id="btnSmtpTest">Tester l'envoi (un mail vous est adressé)</button></div>
+      </div>
       <div id="status"></div>
       <div class="row">
         <button id="btnDebug">Diagnostic</button>
@@ -128,12 +147,25 @@
       <button id="btnAll">Tout sélectionner</button>
       <button id="btnNone">Tout désélectionner</button>
       <button id="btnHidden">Retirés (0)</button>
+      <button id="btnAsk" hidden>✉ Demander les photos manquantes (0)</button>
       <span id="pages"></span>
     </div>
     <section id="hiddenPanel" class="panel" hidden>
       <h3>Adhérents retirés du trombinoscope</h3>
       <small>Ils ne sont retirés que dans cet outil. Rien n'est supprimé chez HelloAsso.</small>
       <ul id="hiddenList"></ul>
+    </section>
+    <section id="askPanel" class="panel" hidden>
+      <h3>Demander les photos manquantes par mail</h3>
+      <div id="askInfo"></div>
+      <ul id="askList"></ul>
+      <details id="askPreview"><summary>Voir le message qui sera envoyé</summary><pre id="askBody"></pre></details>
+      <div id="askStatus"></div>
+      <div class="row">
+        <button id="askClose">Fermer</button>
+        <button id="askStop" hidden>Arrêter</button>
+        <button id="askSend" class="primary" disabled>Envoyer</button>
+      </div>
     </section>
     <div class="grid" id="grid"></div>
   </div>
@@ -175,6 +207,7 @@ const visible = () => { const g = $('gender').value; return members.filter(m => 
 
 // photos choisies à la main (clé de l'adhérent -> image JPEG en data:) : elles remplacent celles de HelloAsso
 let customPhotos = {};
+let asked = {};   // adhérents à qui l'outil a déjà envoyé la demande de photo (clé -> { at, email })
 const hasPhoto = m => !!(customPhotos[m.key] || m.photo);
 
 function cardHtml(m, { interactive }) {
@@ -214,7 +247,72 @@ function render() {
   const hc = Object.keys(hidden).length;
   $('btnHidden').textContent = `Retirés (${hc})`;
   renderHidden();
+  updateAskButton();
 }
+
+// ----- demander par mail les photos manquantes (ordinateur : envoi par la boîte mail des Réglages) -----
+$('btnAsk').hidden = !!MOBILE;
+function updateAskButton() {
+  if (MOBILE) return;
+  const n = TrombiCore.photoRequestCandidates(members, { custom: customPhotos, hidden, asked }).candidates.length;
+  $('btnAsk').textContent = `✉ Demander les photos manquantes (${n})`;
+  $('btnAsk').disabled = n === 0;
+  $('btnAsk').title = n ? '' : 'Personne à solliciter : tous ont une photo, ou pas d\'adresse mail, ou déjà sollicités';
+}
+let askData = null, askStopped = false, askBusy = false;
+const askKeys = () => [...$('askList').querySelectorAll('input:checked')].map(i => i.dataset.key);
+function askRefreshCount() {
+  const n = askKeys().length;
+  $('askSend').textContent = `Envoyer à ${n} personne${n > 1 ? 's' : ''}`;
+  $('askSend').disabled = askBusy || !n || !askData.configured;
+}
+function setAsk(t, cls = '') { $('askStatus').textContent = t; $('askStatus').className = cls; }
+async function openAsk() {
+  $('askPanel').hidden = false; $('askPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  $('askList').innerHTML = ''; $('askSend').disabled = true; setAsk('Chargement de la liste…');
+  try {
+    const r = await api('/api/photo-requests'); const j = await r.json(); if (!r.ok) throw new Error(j.error);
+    askData = j;
+    const sk = j.skipped, notes = [];
+    if (sk.sansAdresse) notes.push(`${sk.sansAdresse} sans adresse mail`);
+    if (sk.dejaDemande) notes.push(`${sk.dejaDemande} déjà sollicité(s)`);
+    $('askInfo').innerHTML = j.configured
+      ? `Un mail sera envoyé depuis <b>${esc(j.from)}</b> aux personnes cochées ci-dessous (sans photo, avec adresse mail, jamais sollicitées).${notes.length ? ` <small>Écartés : ${esc(notes.join(', '))}.</small>` : ''}`
+      : `<b>La boîte d'envoi n'est pas configurée.</b> Renseignez-la dans <b>Réglages &gt; Envoi des mails</b>, puis revenez ici.`;
+    $('askList').innerHTML = j.candidates.map(c => `<li><input type="checkbox" checked data-key="${esc(c.key)}">
+      <span>${esc(c.lastName.toUpperCase())} ${esc(c.firstName)}</span>
+      <span class="em">${esc(c.email)}${c.emailOther ? '<br>adresse du payeur (parent ?)' : ''}</span></li>`).join('')
+      || '<li><small>Personne à solliciter.</small></li>';
+    const sample = j.candidates[0] || { firstName: 'Prénom', lastName: 'Nom' };
+    $('askBody').textContent = `Objet : ${TrombiCore.fillMail(sample, j.subject)}\n\n${TrombiCore.fillMail(sample, j.body)}`;
+    setAsk(''); askRefreshCount();
+  } catch (e) { setAsk(e.message || String(e), 'err'); }
+}
+$('askList').addEventListener('change', askRefreshCount);
+$('btnAsk').onclick = openAsk;
+$('askClose').onclick = () => { if (!askBusy) $('askPanel').hidden = true; };
+$('askStop').onclick = () => { askStopped = true; setAsk('Arrêt après l\'envoi en cours…'); };
+$('askSend').onclick = async () => {
+  const keys = askKeys(); if (!keys.length || askBusy) return;
+  if (!confirm(`Envoyer un mail à ${keys.length} personne(s) depuis ${askData.from} ?\n\nCette action envoie de vrais messages et ne peut pas être annulée.`)) return;
+  askBusy = true; askStopped = false; $('askStop').hidden = false; askRefreshCount();
+  const sent = [], failed = [], nameOf = k => { const c = askData.candidates.find(x => x.key === k); return c ? `${c.firstName} ${c.lastName}` : k; };
+  try {
+    for (let i = 0; i < keys.length && !askStopped; i += 10) {   // par lots de 10
+      setAsk(`Envoi en cours… ${sent.length + failed.length}/${keys.length}`);
+      const r = await api('/api/photo-requests/send', { method: 'POST', body: JSON.stringify({ keys: keys.slice(i, i + 10) }) });
+      const j = await r.json(); if (!r.ok) throw new Error(j.error);
+      sent.push(...j.sent); failed.push(...j.failed);
+      if (j.stop) break;   // identifiants refusés ou serveur injoignable : inutile d'insister
+    }
+  } catch (e) { failed.push({ key: '', error: e.message || String(e) }); }
+  asked = await (await api('/api/asked')).json();
+  askData.candidates = askData.candidates.filter(c => !asked[c.key]);
+  $('askList').innerHTML = askData.candidates.map(c => `<li><input type="checkbox" checked data-key="${esc(c.key)}"><span>${esc(c.lastName.toUpperCase())} ${esc(c.firstName)}</span><span class="em">${esc(c.email)}</span></li>`).join('') || '<li><small>Personne à solliciter.</small></li>';
+  askBusy = false; $('askStop').hidden = true; askRefreshCount(); updateAskButton();
+  const problems = failed.map(f => `${f.key ? nameOf(f.key) + ' : ' : ''}${f.error}`);
+  setAsk(`${sent.length} mail(s) envoyé(s).` + (problems.length ? ` Problème : ${problems.join(' ; ')}` : '') + (askStopped ? ' Envoi arrêté.' : ''), problems.length ? 'err' : 'ok');
+};
 
 function renderHidden() {
   $('hiddenList').innerHTML = Object.entries(hidden).map(([k, h]) =>
@@ -241,6 +339,7 @@ async function load() {
     printed.clear(); (await (await api('/api/printed')).json()).forEach(k => printed.add(k));
     hidden = await (await api('/api/hidden')).json();
     customPhotos = await (await api('/api/photos-custom')).json();
+    if (!MOBILE) asked = await (await api('/api/asked')).json();
     // filtre Femmes/Hommes proposé seulement si le formulaire HelloAsso renseigne le sexe
     const all = members.filter(m => !hidden[m.key]);
     const nF = all.filter(m => m.gender === 'F').length, nH = all.filter(m => m.gender === 'H').length;
@@ -304,6 +403,7 @@ function openPhoto(key) {
   $('phMail').disabled = !m.email;
   $('phMailNote').textContent = !m.email ? "Aucune adresse mail trouvée pour cet adhérent sur HelloAsso."
     : m.emailOther ? `Adresse : ${m.email} (celle de la personne qui a payé, peut-être un parent).` : `Adresse : ${m.email}`;
+  if (asked[key]) $('phMailNote').textContent += ` Demande déjà envoyée par l'outil le ${fmtDate(asked[key].at)}.`;
   $('photoModal').hidden = false;
 }
 // ouvre la messagerie de l'appareil avec le message prêt (l'envoi se fait dans la messagerie, après relecture)
@@ -435,6 +535,12 @@ async function openSettings() {
   $('cClientId').value = c.clientId; $('cClientSecret').value = c.clientSecret;
   $('cOrg').value = c.organizationSlug; $('cAmounts').value = c.amounts;
   $('cMailSubject').value = c.mailSubject; $('cMailBody').value = c.mailBody;
+  $('smtpBox').hidden = !!MOBILE;   // l'envoi par l'outil n'existe que sur ordinateur
+  if (!MOBILE) {
+    const s = await (await api('/api/smtp')).json();
+    $('cSmtpHost').value = s.host; $('cSmtpPort').value = s.port; $('cSmtpSecurity').value = s.security;
+    $('cSmtpUser').value = s.user; $('cSmtpPass').value = s.pass; $('cSmtpFrom').value = s.from;
+  }
   $('cFormType').value = c.formType; $('cFormSlug').value = c.formSlug;
   $('cPhoto').value = c.photoField; $('cSince').value = c.since; $('cGender').value = c.genderField || '';
   $('debugOut').style.display = 'none';
@@ -451,12 +557,26 @@ async function saveSettings() {
     formType: $('cFormType').value.trim(), formSlug: $('cFormSlug').value.trim(),
     photoField: $('cPhoto').value.trim(), genderField: $('cGender').value.trim(), since: $('cSince').value }) });
   if (!r.ok) throw new Error((await r.json()).error || 'Enregistrement impossible');
+  if (!MOBILE) {
+    const s = await api('/api/smtp', { method: 'POST', body: JSON.stringify({
+      host: $('cSmtpHost').value.trim(), port: $('cSmtpPort').value.trim() || 587, security: $('cSmtpSecurity').value,
+      user: $('cSmtpUser').value.trim(), pass: $('cSmtpPass').value, from: $('cSmtpFrom').value.trim() }) });
+    if (!s.ok) throw new Error((await s.json()).error || "Enregistrement de la boîte d'envoi impossible");
+  }
 }
 $('btnSave').onclick = async () => {
   try { await saveSettings(); setStatus('Enregistré.', 'ok'); $('dlg').hidden = true; load(); }
   catch (e) { setStatus(e.message, 'err'); }
 };
 $('btnCancel').onclick = () => { $('dlg').hidden = true; };
+$('btnSmtpTest').onclick = async () => {
+  try {
+    await saveSettings(); setStatus("Envoi d'un mail de test…");
+    const r = await api('/api/smtp/test', { method: 'POST' }); const j = await r.json();
+    if (!r.ok) throw new Error(j.error);
+    setStatus(`Mail de test envoyé à ${j.to} : vérifiez votre boîte de réception.`, 'ok');
+  } catch (e) { setStatus(e.message, 'err'); }
+};
 $('btnTest').onclick = async () => {
   try {
     await saveSettings(); setStatus('Test en cours…');

@@ -135,6 +135,69 @@ async function photoReport(cfg, raw) {
 
 const isStr = core.isStr;
 
+// ---------- Envoi de mails : demander leur photo aux adhérents qui n'en ont pas (ordinateur uniquement) ----------
+// Les adresses viennent toujours de HelloAsso (jamais de la page) et l'envoi n'a lieu qu'après confirmation de la liste.
+const SMTP_PATH = path.join(DATA_DIR, 'smtp.json');
+const ASKED_PATH = path.join(DATA_DIR, 'asked.json');
+const readJsonFile = (f, fallback) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return fallback; } };
+const SMTP_DEFAULT = { host: '', port: 587, security: 'starttls', user: '', pass: '', from: '' };
+const loadSmtp = () => ({ ...SMTP_DEFAULT, ...readJsonFile(SMTP_PATH, {}) });
+const senderOf = smtp => smtp.from || smtp.user;
+const MAIL_DELAY_MS = Number(process.env.TROMBI_MAIL_DELAY_MS ?? 1000);   // pause entre deux mails (les fournisseurs limitent le débit)
+
+function mergeSmtp(old, inc) {
+  const next = { ...old };
+  const str = (v, max) => typeof v === 'string' && v.length <= max;
+  if (str(inc.host, 200)) {
+    const h = inc.host.trim();
+    if (h && !/^[A-Za-z0-9.-]+$/.test(h)) throw new Error("Nom du serveur d'envoi invalide");
+    next.host = h;
+  }
+  if (inc.port !== undefined) {
+    const p = Number(inc.port);
+    if (!Number.isInteger(p) || p < 1 || p > 65535) throw new Error('Port invalide');
+    next.port = p;
+  }
+  if (inc.security !== undefined) {
+    if (!['ssl', 'starttls'].includes(inc.security)) throw new Error('Sécurité invalide');
+    next.security = inc.security;
+  }
+  if (str(inc.user, 254)) next.user = inc.user.trim();
+  if (str(inc.pass, 300) && inc.pass !== core.SECRET_MASK) next.pass = inc.pass;   // le mot de passe masqué est conservé
+  if (str(inc.from, 254)) {
+    const f = inc.from.trim();
+    if (f && !core.validEmail(f)) throw new Error("Adresse d'expédition invalide");
+    next.from = f;
+  }
+  return next;
+}
+function smtpTransport(smtp) {
+  if (!smtp.host || !senderOf(smtp)) throw new Error("Boîte d'envoi non configurée (Réglages > Envoi des mails).");
+  if (!core.validEmail(senderOf(smtp))) throw new Error("Adresse d'expédition invalide : saisissez une adresse mail complète.");
+  const insecure = process.env.TROMBI_SMTP_INSECURE === '1';   // tests uniquement : jamais en usage normal (mot de passe en clair)
+  return require('nodemailer').createTransport({
+    host: smtp.host, port: smtp.port,
+    secure: !insecure && smtp.security === 'ssl',
+    requireTLS: !insecure && smtp.security === 'starttls',
+    ignoreTLS: insecure,
+    auth: smtp.user ? { user: smtp.user, pass: smtp.pass } : undefined,
+    connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 30000,
+    tls: { minVersion: 'TLSv1.2' },
+  });
+}
+// message compréhensible ; fatal = inutile de continuer (mauvais identifiants, serveur injoignable)
+function friendlyMailError(e) {
+  const code = e && e.code;
+  if (code === 'EAUTH') return { fatal: true, message: 'Identifiant ou mot de passe refusé par la boîte mail.' };
+  if (['ECONNECTION', 'ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT', 'ESOCKET', 'ECONNRESET', 'EDNS'].includes(code))
+    return { fatal: true, message: "Connexion impossible au serveur d'envoi (vérifiez le serveur, le port et le type de sécurité)." };
+  if (code === 'EENVELOPE') return { fatal: false, message: "Adresse refusée par le serveur d'envoi." };
+  return { fatal: false, message: String((e && e.message) || e).slice(0, 200) };
+}
+// liste confirmée par la page : seuls ces adhérents (adresses prises chez HelloAsso) peuvent recevoir un mail
+let snapshot = { at: 0, byKey: new Map() };
+let sendingMails = false;
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   try {
@@ -186,6 +249,67 @@ const server = http.createServer(async (req, res) => {
         writePrivate(f, JSON.stringify(p));
       }
       return send(res, 200, p);
+    }
+    if (url.pathname === '/api/smtp') {   // boîte mail d'envoi (le mot de passe n'est jamais renvoyé à la page)
+      if (req.method === 'POST') writePrivate(SMTP_PATH, JSON.stringify(mergeSmtp(loadSmtp(), await readJson(req))));
+      const s = loadSmtp();
+      return send(res, 200, { ...s, pass: s.pass ? core.SECRET_MASK : '' });
+    }
+    if (url.pathname === '/api/smtp/test' && req.method === 'POST') {   // mail de test envoyé à soi-même
+      const smtp = loadSmtp(), transport = smtpTransport(smtp);
+      try {
+        await transport.sendMail({ from: senderOf(smtp), to: senderOf(smtp), subject: "Test d'envoi - Trombinoscope", text: "Ce message confirme que l'envoi de mails fonctionne depuis le Trombinoscope.\r\n" });
+      } catch (e) { return send(res, 502, { error: friendlyMailError(e).message }); }
+      finally { transport.close(); }
+      return send(res, 200, { ok: true, to: senderOf(smtp) });
+    }
+    if (url.pathname === '/api/asked') return send(res, 200, readJsonFile(ASKED_PATH, {}));   // à qui la demande a déjà été envoyée
+    if (url.pathname === '/api/photo-requests' && req.method === 'GET') {   // aperçu : qui recevrait la demande
+      const cfg = loadConfig(), smtp = loadSmtp();
+      const { members } = await client.members(cfg);
+      const { candidates, skipped } = core.photoRequestCandidates(members, {
+        custom: readJsonFile(path.join(DATA_DIR, 'photos-custom.json'), {}),
+        hidden: readJsonFile(path.join(DATA_DIR, 'hidden.json'), {}),
+        asked: readJsonFile(ASKED_PATH, {}),
+      });
+      snapshot = { at: Date.now(), byKey: new Map(candidates.map(c => [c.key, c])) };
+      return send(res, 200, { configured: !!(smtp.host && senderOf(smtp)), from: senderOf(smtp), subject: cfg.mailSubject, body: cfg.mailBody, candidates, skipped });
+    }
+    if (url.pathname === '/api/photo-requests/send' && req.method === 'POST') {   // envoi par petits lots, après confirmation
+      if (sendingMails) return send(res, 409, { error: 'Un envoi est déjà en cours.' });
+      const { keys } = await readJson(req);
+      if (!Array.isArray(keys) || !keys.length || keys.length > 20 || !keys.every(isStr)) throw new Error('Requête invalide');
+      if (Date.now() - snapshot.at > 30 * 60000) throw new Error('Liste périmée : rouvrez la fenêtre de demande.');
+      sendingMails = true;
+      let transport;
+      try {
+        const cfg = loadConfig(), smtp = loadSmtp();
+        transport = smtpTransport(smtp);
+        const asked = readJsonFile(ASKED_PATH, {});
+        const sent = [], failed = [];
+        let stop = false;
+        for (const key of keys) {
+          const m = snapshot.byKey.get(key);
+          if (!m) { failed.push({ key, error: "Adhérent absent de la liste confirmée." }); continue; }
+          if (asked[key]) { failed.push({ key, error: 'Demande déjà envoyée.' }); continue; }
+          try {
+            await transport.sendMail({
+              from: senderOf(smtp), to: m.email,   // adresse validée (core.validEmail) et issue de HelloAsso
+              subject: core.fillMail(m, cfg.mailSubject).replace(/[\r\n]+/g, ' ').trim() || 'Votre photo pour le trombinoscope',
+              text: core.fillMail(m, cfg.mailBody),
+            });
+            asked[key] = { at: new Date().toISOString(), email: m.email };
+            writePrivate(ASKED_PATH, JSON.stringify(asked));   // noté tout de suite : jamais deux fois la même personne, même si l'outil s'arrête
+            sent.push(key);
+          } catch (e) {
+            const f = friendlyMailError(e);
+            failed.push({ key, error: f.message });
+            if (f.fatal) { stop = true; break; }
+          }
+          if (MAIL_DELAY_MS > 0) await new Promise(r => setTimeout(r, MAIL_DELAY_MS));
+        }
+        return send(res, 200, { sent, failed, stop });
+      } finally { sendingMails = false; if (transport) transport.close(); }
     }
     if (url.pathname === '/api/quit' && req.method === 'POST') {  // bouton Quitter, ou nouveau lancement qui remplace l'ancien
       send(res, 200, { ok: true });
