@@ -18,6 +18,9 @@
     genderField: '',   // nom du champ personnalisé contenant le sexe / la civilité (vide = détection auto)
     since: '',         // date AAAA-MM-JJ : ne garder que les adhésions depuis cette date
     amounts: '100, 110, 160, 170',   // montants payés (en €) à retenir ; vide = tous les montants
+    // mail « demander une nouvelle photo » ({prenom} et {nom} sont remplacés par ceux de l'adhérent)
+    mailSubject: 'Votre photo pour le trombinoscope',
+    mailBody: "Bonjour {prenom},\n\nPour le trombinoscope de l'association, nous n'avons pas de photo exploitable de vous. Pourriez-vous nous en renvoyer une en répondant à ce mail ? Un portrait de face, bien éclairé, convient très bien.\n\nMerci beaucoup !",
   };
   const CONFIG_KEYS = Object.keys(DEFAULT_CONFIG);
   const SECRET_MASK = '********';
@@ -128,8 +131,33 @@
     return null;
   }
 
+  // ---------- Adresse mail (pour demander une nouvelle photo) ----------
+  // Format volontairement strict : l'adresse est placée dans un lien mailto:, donc aucun caractère spécial
+  // (? & % espace virgule…) ne doit pouvoir y glisser un autre destinataire ou un autre texte.
+  const validEmail = e => typeof e === 'string' && e.length <= 254 && /^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/.test(e);
+  // adresse de l'adhérent : une réponse du formulaire (champ « mail » / « courriel »), sinon l'adresse de la personne qui a payé
+  // (other = true si ce payeur n'est pas l'adhérent lui-même, par exemple un parent)
+  function findEmail(item) {
+    const fields = item.customFields || [];
+    const f = fields.find(f => /mail|courriel/i.test(f.name || '') && validEmail(String(f.answer || '').trim()));
+    if (f) return { email: String(f.answer).trim(), other: false };
+    const u = item.user || {}, pay = item.payer || {};
+    for (const c of [u.email, pay.email]) if (validEmail(String(c || '').trim())) {
+      const same = norm(u.firstName || '') === norm(pay.firstName || '') && norm(u.lastName || '') === norm(pay.lastName || '');
+      return { email: String(c).trim(), other: c === pay.email && !same && !!(pay.firstName || pay.lastName) };
+    }
+    return { email: '', other: false };
+  }
+  // lien mailto: avec le message prêt à envoyer ; null si l'adresse n'est pas valide
+  function mailtoUrl(member, subject, body) {
+    if (!member || !validEmail(member.email)) return null;
+    const fill = s => String(s || '').replace(/\{pr[eé]nom\}/gi, member.firstName || '').replace(/\{nom\}/gi, member.lastName || '');
+    const enc = s => encodeURIComponent(fill(s).replace(/\r?\n/g, '\r\n'));
+    return `mailto:${member.email}?subject=${enc(subject)}&body=${enc(body)}`;
+  }
+
   // minuscules, sans accents, tirets/espaces normalisés : sert à repérer les doublons de noms
-  const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const norm =s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
   function campaignLabel(item) {
     const o = item.order || {};
@@ -139,8 +167,12 @@
     const u = item.user || {}, pay = item.payer || {};
     const first = (u.firstName || pay.firstName || '').trim();
     const last = (u.lastName || pay.lastName || '').trim();
+    const mail = findEmail(item);
     return {
       id: item.id,
+      email: mail.email,            // '' si HelloAsso n'en donne pas
+      emailOther: mail.other,       // vrai si c'est l'adresse d'un payeur différent de l'adhérent
+
       key: norm(first) + '|' + norm(last),
       firstName: first,
       lastName: last,
@@ -169,13 +201,17 @@
     // doublons : une personne = une carte. Une adhésion AVEC photo l'emporte toujours sur une sans photo ;
     // à photo égale, la plus récente gagne.
     const better = (a, b) => (!!a.photo !== !!b.photo) ? !!a.photo : (a.date || '') > (b.date || '');
-    const byKey = new Map(), genderByKey = new Map();
+    const byKey = new Map(), genderByKey = new Map(), mailByKey = new Map();
     for (const m of members) {
       const prev = byKey.get(m.key);
       if (!prev || better(m, prev)) byKey.set(m.key, m);
       if (m.gender && !genderByKey.has(m.key)) genderByKey.set(m.key, m.gender);   // sexe connu sur une autre adhésion
+      if (m.email && (!mailByKey.has(m.key) || !m.emailOther && mailByKey.get(m.key).emailOther)) mailByKey.set(m.key, m);   // adresse connue sur une autre adhésion
     }
-    for (const [k, m] of byKey) if (!m.gender && genderByKey.has(k)) byKey.set(k, { ...m, gender: genderByKey.get(k) });
+    for (const [k, m] of byKey) {
+      if (!m.gender && genderByKey.has(k)) byKey.set(k, { ...byKey.get(k), gender: genderByKey.get(k) });
+      if (!m.email && mailByKey.has(k)) byKey.set(k, { ...byKey.get(k), email: mailByKey.get(k).email, emailOther: mailByKey.get(k).emailOther });
+    }
     const list = [...byKey.values()].sort((a, b) => a.lastName.localeCompare(b.lastName, 'fr') || a.firstName.localeCompare(b.firstName, 'fr'));
     return { members: list, forms, amounts, total: alive.length, matched: kept.length, priced: priced.length };
   }
@@ -237,6 +273,7 @@
         const champsPossibles = [...new Set(items.flatMap(i => (i.customFields || []).map(f => f.name)).filter(Boolean))];
         return {
           total: items.length, avecPhoto: photos.length, exemplesPhoto: photos.slice(0, 3),
+          avecEmail: items.filter(i => findEmail(i).email).length,
           sexe: { femmes: genders.filter(g => g === 'F').length, hommes: genders.filter(g => g === 'H').length,
                   inconnu: genders.filter(g => !g).length, champsDuFormulaire: champsPossibles },
           premier: items[0] || null,
@@ -247,5 +284,5 @@
     };
   }
 
-  return { DEFAULT_API, DEFAULT_CONFIG, SECRET_MASK, isStr, mergeConfig, publicConfig, photoUrl, imageType, photoType, tokenAllowed, MAX_PHOTO, MAX_CUSTOM_PHOTO, validCustomPhoto, findPhoto, findGender, genderOf, buildMembers, createClient };
+  return { DEFAULT_API, DEFAULT_CONFIG, SECRET_MASK, isStr, mergeConfig, publicConfig, photoUrl, imageType, photoType, tokenAllowed, MAX_PHOTO, MAX_CUSTOM_PHOTO, validCustomPhoto, validEmail, findEmail, mailtoUrl, findPhoto, findGender, genderOf, buildMembers, createClient };
 });

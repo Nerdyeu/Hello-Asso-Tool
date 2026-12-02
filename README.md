@@ -83,6 +83,8 @@ Le **Client Secret** est un mot de passe : ne le communiquez pas, ne l'envoyez p
 - La photo choisie **remplace celle de HelloAsso** à l'écran, à l'impression et dans le PDF. Elle est enregistrée **uniquement sur cet appareil** : rien n'est envoyé à HelloAsso.
 - **Revenir à la photo d'origine** annule le remplacement.
 - Cela marche aussi sur une carte avec **?** (adhérent sans photo).
+- **✉ Demander une nouvelle photo par mail** : ouvre votre messagerie (Outlook, Mail, Gmail…) avec un message déjà rédigé, adressé à l'adhérent. Vous relisez, puis vous envoyez vous-même : l'outil n'envoie jamais rien tout seul. L'adresse vient de HelloAsso (réponse « mail » du formulaire, sinon adresse de la personne qui a payé ; si ce n'est pas l'adhérent lui-même, par exemple un parent, l'outil le signale). Le bouton est grisé quand HelloAsso ne donne aucune adresse.
+- Le texte du mail se modifie dans **Réglages > Mail « demander une photo »** (`{prenom}` et `{nom}` sont remplacés).
 
 ### 5. Qui apparaît dans la liste ?
 

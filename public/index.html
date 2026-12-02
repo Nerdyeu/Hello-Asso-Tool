@@ -48,6 +48,7 @@
   .panel { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:8px 20px 16px; margin:0 0 20px; max-width:520px; }
   .panel[hidden] { display:none; }
   .panel label { display:block; margin:10px 0 2px; font-size:.85rem; color:var(--muted); }
+  .panel textarea { width:100%; font:inherit; padding:8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--ink); resize:vertical; }
   .panel input { width:100%; font:inherit; padding:8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--ink); }
   .panel .row { display:flex; gap:8px; justify-content:flex-end; margin-top:16px; flex-wrap:wrap; }
   #hiddenPanel { max-width:none; }
@@ -96,6 +97,8 @@
       <label>Client Secret</label><input id="cClientSecret" type="password" autocomplete="off">
       <label>Slug de l'organisation <small>(dans l'URL de votre page HelloAsso)</small></label><input id="cOrg">
       <label>Montants payés à retenir <small>(en €, séparés par des virgules ; vide = tous)</small></label><input id="cAmounts">
+      <label>Mail « demander une photo » : objet</label><input id="cMailSubject">
+      <label>Mail « demander une photo » : message <small>({prenom} et {nom} sont remplacés)</small></label><textarea id="cMailBody" rows="6" maxlength="500"></textarea>
       <label>Type de formulaire <small>(optionnel, ex : Membership)</small></label><input id="cFormType">
       <label>Slug du formulaire <small>(optionnel)</small></label><input id="cFormSlug">
       <label>Nom du champ photo <small>(optionnel, détection auto sinon)</small></label><input id="cPhoto">
@@ -146,6 +149,8 @@
     <small id="phNote"></small>
     <label class="filebtn">Choisir une photo…<input id="phFile" type="file" accept="image/*" hidden></label>
     <button id="phReset">Revenir à la photo d'origine</button>
+    <button id="phMail">✉ Demander une nouvelle photo par mail</button>
+    <small id="phMailNote"></small>
     <div id="phErr"></div>
     <button id="phClose">Fermer</button>
   </div>
@@ -295,8 +300,23 @@ function openPhoto(key) {
     : m.photo ? 'Photo envoyée via HelloAsso.' : 'Aucune photo pour cet adhérent.';
   $('phReset').hidden = !customPhotos[key];
   $('phErr').textContent = '';
+  // demande de photo par mail : possible seulement si HelloAsso a donné une adresse
+  $('phMail').disabled = !m.email;
+  $('phMailNote').textContent = !m.email ? "Aucune adresse mail trouvée pour cet adhérent sur HelloAsso."
+    : m.emailOther ? `Adresse : ${m.email} (celle de la personne qui a payé, peut-être un parent).` : `Adresse : ${m.email}`;
   $('photoModal').hidden = false;
 }
+// ouvre la messagerie de l'appareil avec le message prêt (l'envoi se fait dans la messagerie, après relecture)
+$('phMail').onclick = async () => {
+  const m = members.find(x => x.key === photoKey); if (!m) return;
+  try {
+    const c = await (await api('/api/config')).json();
+    const url = TrombiCore.mailtoUrl(m, c.mailSubject, c.mailBody);
+    if (!url) throw new Error('Adresse mail invalide');
+    const a = document.createElement('a'); a.href = url; document.body.appendChild(a); a.click(); a.remove();
+    $('phErr').textContent = '';
+  } catch (e) { $('phErr').textContent = e.message || String(e); }
+};
 const closePhoto = () => { $('photoModal').hidden = true; photoKey = null; };
 
 // réduit l'image choisie (côté max 600 px) et la convertit en JPEG : léger à stocker, et toujours au format attendu
@@ -414,6 +434,7 @@ async function openSettings() {
   const c = await (await api('/api/config')).json();
   $('cClientId').value = c.clientId; $('cClientSecret').value = c.clientSecret;
   $('cOrg').value = c.organizationSlug; $('cAmounts').value = c.amounts;
+  $('cMailSubject').value = c.mailSubject; $('cMailBody').value = c.mailBody;
   $('cFormType').value = c.formType; $('cFormSlug').value = c.formSlug;
   $('cPhoto').value = c.photoField; $('cSince').value = c.since; $('cGender').value = c.genderField || '';
   $('debugOut').style.display = 'none';
@@ -426,6 +447,7 @@ async function saveSettings() {
   const r = await api('/api/config', { method: 'POST', body: JSON.stringify({
     clientId: $('cClientId').value.trim(), clientSecret: $('cClientSecret').value.trim(),
     organizationSlug: $('cOrg').value.trim(), amounts: $('cAmounts').value.trim(),
+    mailSubject: $('cMailSubject').value.trim(), mailBody: $('cMailBody').value.trim(),
     formType: $('cFormType').value.trim(), formSlug: $('cFormSlug').value.trim(),
     photoField: $('cPhoto').value.trim(), genderField: $('cGender').value.trim(), since: $('cSince').value }) });
   if (!r.ok) throw new Error((await r.json()).error || 'Enregistrement impossible');

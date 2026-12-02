@@ -135,6 +135,29 @@ const raw = (p, host) => new Promise(r => http.get({ host: '127.0.0.1', port: 37
     check('photo perso : clé invalide refusée', (await setPhoto({ a: 1 }, GOOD)).status === 500);
     check('photo perso : retour à la photo d\'origine', (await setPhoto('ana|test', null)).status === 200 && !('ana|test' in (await (await get('/api/photos-custom')).json())));
     check('photo perso : validation partagée', core.validCustomPhoto(GOOD) && !core.validCustomPhoto('data:image/png;base64,/9j/AAAA') && !core.validCustomPhoto(null) && !core.validCustomPhoto(42));
+    // demande de photo par mail : l'adresse vient de HelloAsso et finit dans un lien mailto: -> format strict
+    const E = core.validEmail;
+    check('mail : adresses normales acceptées', E('ana.test@example.fr') && E('a+b@sub.example.com') && E('jean-paul_2@exemple.org'));
+    check('mail : injection refusée (autre destinataire, texte, espace)', !E('a@b.fr?bcc=x@evil.com') && !E('a@b.fr&body=piege') && !E('a@b.fr,c@d.fr')
+      && !E('a b@c.fr') && !E('a@b.fr\r\nBcc: x@y.fr') && !E('<a@b.fr>') && !E('a@b') && !E('') && !E(null) && !E('x'.repeat(260) + '@b.fr'));
+    const M = { firstName: 'Zoé', lastName: "D'Arc", email: 'zoe@example.fr' };
+    const u = core.mailtoUrl(M, 'Votre photo', 'Bonjour {prenom} {nom},\nMerci & à bientôt ?');
+    check('mail : lien mailto correct', u.startsWith('mailto:zoe@example.fr?subject=') && u.includes('Bonjour%20Zo%C3%A9%20D\'Arc%2C%0D%0A') && !/[ \n]/.test(u), u);
+    check('mail : caractères spéciaux du message protégés', u.includes('%26') && u.includes('%3F') && (u.match(/\?/g) || []).length === 1 && (u.match(/&/g) || []).length === 1);
+    check('mail : pas de lien sans adresse valide', core.mailtoUrl({ ...M, email: '' }, 's', 'b') === null && core.mailtoUrl({ ...M, email: 'a@b.fr?bcc=x@y.fr' }, 's', 'b') === null);
+    const em = it => core.findEmail(it);
+    check('mail : adresse lue (champ du formulaire, puis payeur)', em({ customFields: [{ name: 'Votre e-mail', answer: 'ana@ex.fr' }], payer: { email: 'p@ex.fr' } }).email === 'ana@ex.fr'
+      && em({ user: { firstName: 'Ana', lastName: 'T' }, payer: { firstName: 'Ana', lastName: 'T', email: 'ana@ex.fr' } }).email === 'ana@ex.fr'
+      && em({ user: { firstName: 'Ana', lastName: 'T' }, payer: { firstName: 'Paul', lastName: 'T', email: 'paul@ex.fr' } }).other === true
+      && em({ payer: { email: 'pas une adresse' } }).email === '');
+    const bm2 = core.buildMembers([
+      { id: 1, type: 'Membership', amount: 10000, user: { firstName: 'Ana', lastName: 'Test' }, payer: { email: 'ana@ex.fr' }, order: { date: '2026-01-01' } },
+      { id: 2, type: 'Membership', amount: 10000, user: { firstName: 'Ana', lastName: 'Test' }, order: { date: '2026-02-01' }, customFields: [{ name: 'Photo', type: 'File', answer: 'https://www.helloasso.com/a.jpg' }] },
+    ], { amounts: '100' });
+    check('mail : adresse conservée lors de la fusion des doublons', bm2.members.length === 1 && bm2.members[0].email === 'ana@ex.fr' && !!bm2.members[0].photo);
+    check('mail : message modifiable dans les réglages', (await (await get('/api/config')).json()).mailSubject.length > 0
+      && (await get('/api/config', H, 'POST', JSON.stringify({ mailSubject: 'Sujet X', mailBody: 'Corps {prenom}', organizationSlug: 'asso' }))).status === 200
+      && (await (await get('/api/config')).json()).mailBody === 'Corps {prenom}');
     check('/api/quit en POST : ferme l\'appli', (await get('/api/quit', H, 'POST')).status === 200);
   } finally {
     setTimeout(() => { child.kill(); mock.close(); other.close(); console.log(results.join('\n')); process.exit(results.some(l => l.startsWith('ÉCHEC')) ? 1 : 0); }, 500);
